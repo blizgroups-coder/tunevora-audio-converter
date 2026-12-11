@@ -44,7 +44,7 @@ ffmpeg.setFfprobePath(ffprobeStatic.path);
 |
 */
 
-const PROCESSING_VERSION = "tunevora-audio-v2.2.0";
+const PROCESSING_VERSION = "tunevora-audio-v2.3.0";
 
 /*
 |--------------------------------------------------------------------------
@@ -1095,6 +1095,79 @@ function describeVerification({
   };
 }
 
+/*
+|--------------------------------------------------------------------------
+| Master policy: studio masters only
+|--------------------------------------------------------------------------
+*/
+
+function masterPolicyProblem({
+  metadata,
+  analysis,
+  sourceIsLossless,
+}) {
+  const policy = (process.env.MASTER_POLICY || "masters")
+    .trim()
+    .toLowerCase();
+
+  if (policy === "off") {
+    return null;
+  }
+
+  if (!sourceIsLossless) {
+    return {
+      code: "lossy_source",
+      message:
+        "This is an MP3 or AAC file. Tunevora accepts studio masters only: upload the WAV, FLAC or AIFF file from your mastering engineer.",
+    };
+  }
+
+  const rate = Number(metadata.masterSampleRate) || 0;
+
+  if (rate > 0 && rate < 44100) {
+    return {
+      code: "low_sample_rate",
+      message: `This file is ${rate / 1000} kHz. Masters must be 44.1 kHz or higher.`,
+    };
+  }
+
+  // If the check itself failed, the song is accepted but not verified.
+  if (!analysis) {
+    return null;
+  }
+
+  if (
+    analysis.integratedLufs === null ||
+    analysis.integratedLufs <= -50
+  ) {
+    return {
+      code: "silent",
+      message: "This file is silent or almost silent.",
+    };
+  }
+
+  if (analysis.upsampled) {
+    return {
+      code: "upsampled",
+      message:
+        "This file is not real Hi-Res: there is no sound above 24 kHz, so it was converted up from a 44.1 or 48 kHz recording. Upload the original 44.1 or 48 kHz master instead.",
+    };
+  }
+
+  if (analysis.paddedBits) {
+    return {
+      code: "padded_bits",
+      message:
+        "This file says 24-bit but only uses 16 bits. Export it again as 16-bit, or upload the real 24-bit master.",
+    };
+  }
+
+  // "May come from an MP3" is not refused (the check can't be 100% sure);
+  // the song is saved with master_verification = possible_lossy_origin
+  // so the admin can review it before approving.
+  return null;
+}
+
 async function createAllVersions(inputFile) {
   if (!inputFile) {
     throw new Error(
@@ -1199,6 +1272,24 @@ async function createAllVersions(inputFile) {
       sourceIsLossless,
       sourceIsHiRes,
     });
+
+    /*
+     * v2.3: real masters only (Bliz, 2026-12-11). Refused before any
+     * version is made or uploaded. MASTER_POLICY=off turns this off.
+     */
+    const policyProblem = masterPolicyProblem({
+      metadata,
+      analysis,
+      sourceIsLossless,
+    });
+
+    if (policyProblem) {
+      const rejection = new Error(policyProblem.message);
+      rejection.code = "MASTER_REJECTED";
+      rejection.reason = policyProblem.code;
+      rejection.masterVerification = verification.code;
+      throw rejection;
+    }
 
     const premiumEvaluation =
       evaluatePremiumSource(metadata);

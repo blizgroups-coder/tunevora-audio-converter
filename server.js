@@ -1346,6 +1346,18 @@ app.post(
         "========================================"
       );
 
+      if (error.code === "MASTER_REJECTED") {
+        return res.status(422).json({
+          success: false,
+          upload_id: uploadId,
+          code: "MASTER_REJECTED",
+          reason: error.reason,
+          master_verification:
+            error.masterVerification || null,
+          error: error.message,
+        });
+      }
+
       const isClientError =
         error.message.includes(
           "Unsupported"
