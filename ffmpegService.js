@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const ffmpeg = require("fluent-ffmpeg");
 const ffmpegPath = require("ffmpeg-static");
 const ffprobeStatic = require("ffprobe-static");
+const { analyzeMaster } = require("./masterAnalysis");
 
 ffmpeg.setFfmpegPath(ffmpegPath);
 ffmpeg.setFfprobePath(ffprobeStatic.path);
@@ -43,7 +44,7 @@ ffmpeg.setFfprobePath(ffprobeStatic.path);
 |
 */
 
-const PROCESSING_VERSION = "tunevora-audio-v2.1.0";
+const PROCESSING_VERSION = "tunevora-audio-v2.2.0";
 
 /*
 |--------------------------------------------------------------------------
@@ -107,11 +108,16 @@ const AUDIO_PRESETS = Object.freeze({
     extension: "m4a",
   }),
 
+  /*
+   * v2.2: Premium is AAC 256 kbps (same as Apple Music's standard
+   * stream). Smaller than MP3 320, gapless-friendly, and it plays
+   * everywhere (iPhone, Android, web).
+   */
   premium: Object.freeze({
-    codec: "libmp3lame",
-    bitrate: "320k",
-    container: "mp3",
-    extension: "mp3",
+    codec: "aac",
+    bitrate: "256k",
+    container: "ipod",
+    extension: "m4a",
   }),
 });
 
@@ -534,13 +540,12 @@ function convertMp3320(input, output, masterSampleRate = 0) {
     bitrate: AUDIO_PRESETS.premium.bitrate,
     format: AUDIO_PRESETS.premium.container,
     outputOptions: [
-      "-compression_level 0",
+      "-movflags +faststart",
       "-map_metadata -1",
-      "-id3v2_version 3",
       `-af ${SOXR_FILTER}`,
     ],
     sampleRate: streamingSampleRate(masterSampleRate),
-    label: "PREMIUM MP3 320",
+    label: "PREMIUM AAC 256",
   });
 }
 
@@ -1013,6 +1018,83 @@ function validateMasterMetadata(metadata) {
 |--------------------------------------------------------------------------
 */
 
+/*
+|--------------------------------------------------------------------------
+| Verified Master result
+|--------------------------------------------------------------------------
+*/
+
+function describeVerification({
+  analysis,
+  sourceIsLossless,
+  sourceIsHiRes,
+}) {
+  if (!sourceIsLossless) {
+    return {
+      code: "lossy_source",
+      label: "Compressed source",
+      detail:
+        "The upload is MP3/AAC. Upload WAV, FLAC or AIFF to get Lossless.",
+      verified: false,
+    };
+  }
+
+  if (!analysis) {
+    return {
+      code: "not_checked",
+      label: "Not checked",
+      detail: "The quality check could not run for this file.",
+      verified: false,
+    };
+  }
+
+  if (analysis.upsampled) {
+    return {
+      code: "upsampled",
+      label: "Upsampled, not real Hi-Res",
+      detail:
+        "There is no sound above 24 kHz, so this file was made from a 44.1 or 48 kHz recording. It is published as Lossless, not Hi-Res.",
+      verified: false,
+    };
+  }
+
+  if (analysis.paddedBits) {
+    return {
+      code: "padded_bits",
+      label: "16-bit audio in a 24-bit file",
+      detail:
+        "Only 16 bits are used, so it is published as 16-bit Lossless, not Hi-Res.",
+      verified: false,
+    };
+  }
+
+  if (analysis.possibleLossyOrigin) {
+    return {
+      code: "possible_lossy_origin",
+      label: "May come from an MP3",
+      detail:
+        "There is no sound above 20.8 kHz, which usually means the file was made from an MP3 or AAC. Please upload the original master.",
+      verified: false,
+    };
+  }
+
+  if (sourceIsHiRes) {
+    return {
+      code: "verified_hires",
+      label: "Verified Hi-Res Master",
+      detail: "Real 24-bit audio with sound above 25 kHz.",
+      verified: true,
+    };
+  }
+
+  return {
+    code: "verified_lossless",
+    label: "Verified Lossless Master",
+    detail: "Real lossless audio with the full frequency range.",
+    verified: true,
+  };
+}
+
 async function createAllVersions(inputFile) {
   if (!inputFile) {
     throw new Error(
@@ -1049,6 +1131,32 @@ async function createAllVersions(inputFile) {
 
     validateMasterMetadata(metadata);
 
+    /*
+     * v2.2: measure the real content of the master (effective bit depth,
+     * ultrasonic energy, loudness). A failed analysis never blocks the
+     * upload; the song is then simply not marked as verified.
+     */
+    let analysis = null;
+
+    try {
+      analysis = await analyzeMaster(inputFile, metadata);
+      console.log("🔬 MASTER ANALYSIS", analysis);
+    } catch (analysisError) {
+      console.error(
+        "⚠️ Master analysis failed:",
+        analysisError.message
+      );
+    }
+
+    // 16-bit audio inside a 24/32-bit file is treated as 16-bit.
+    const checkedMetadata =
+      analysis && analysis.paddedBits
+        ? {
+            ...metadata,
+            masterBitDepth: analysis.effectiveBitDepth,
+          }
+        : metadata;
+
     console.log(
       "========================================"
     );
@@ -1067,13 +1175,30 @@ async function createAllVersions(inputFile) {
       isLosslessSource(metadata);
 
     const sourceIsHiRes =
-      isGenuineHiResSource(metadata);
+      isGenuineHiResSource(checkedMetadata) &&
+      !(analysis && analysis.upsampled);
 
     const sourceIsStudioMaster =
-      isStudioMasterSource(metadata);
+      isStudioMasterSource(checkedMetadata);
 
-    const masterQuality =
-      classifyMasterQuality(metadata);
+    let masterQuality =
+      classifyMasterQuality(checkedMetadata);
+
+    // An upsampled "hi-res" file is graded by what it really is.
+    if (
+      masterQuality.code === "hi_res_lossless" &&
+      !sourceIsHiRes
+    ) {
+      masterQuality = sourceIsStudioMaster
+        ? { code: "studio_master", label: "Studio Master", rank: 5 }
+        : { code: "lossless", label: "Lossless", rank: 4 };
+    }
+
+    const verification = describeVerification({
+      analysis,
+      sourceIsLossless,
+      sourceIsHiRes,
+    });
 
     const premiumEvaluation =
       evaluatePremiumSource(metadata);
@@ -1090,7 +1215,7 @@ async function createAllVersions(inputFile) {
 
     premiumMp3320 = createOutputPath(
       inputFile,
-      `song_${timestamp}_premium_mp3320.mp3`
+      `song_${timestamp}_premium_aac256.m4a`
     );
 
     /*
@@ -1129,7 +1254,7 @@ async function createAllVersions(inputFile) {
       await convertLossless(
         inputFile,
         lossless,
-        metadata.masterBitDepth,
+        checkedMetadata.masterBitDepth,
         metadata.masterSampleRate
       );
     }
@@ -1315,9 +1440,36 @@ async function createAllVersions(inputFile) {
        */
 
       verifiedMaster:
-        sourceIsLossless &&
-        metadata.masterBitDepth > 0 &&
-        metadata.masterSampleRate > 0,
+        verification.verified,
+
+      masterVerification:
+        verification.code,
+
+      masterVerificationLabel:
+        verification.label,
+
+      masterVerificationDetail:
+        verification.detail,
+
+      effectiveBitDepth:
+        analysis ? analysis.effectiveBitDepth : null,
+
+      integratedLufs:
+        analysis ? analysis.integratedLufs : null,
+
+      truePeakDb:
+        analysis ? analysis.truePeakDb : null,
+
+      loudnessRange:
+        analysis ? analysis.loudnessRange : null,
+
+      replayGainDb:
+        analysis ? analysis.replayGainDb : null,
+
+      targetLufs:
+        analysis ? analysis.targetLufs : null,
+
+      masterAnalysis: analysis,
 
       verifiedLossless:
         sourceIsLossless &&
@@ -1420,7 +1572,7 @@ async function createAllVersions(inputFile) {
 
           bitDepth:
             lossless
-              ? metadata.masterBitDepth
+              ? (checkedMetadata.masterBitDepth > 16 ? 24 : 16)
               : null,
 
           sampleRate:

@@ -35,7 +35,7 @@ const app = express();
 | - AAC 128 kbps
 |
 | Premium:
-| - MP3 320 kbps
+| - AAC 256 kbps
 |
 | Studio qualities:
 |
@@ -958,15 +958,15 @@ app.post(
 
       /*
        * Premium plan:
-       * MP3 320 kbps.
+       * AAC 256 kbps (v2.2).
        */
 
       const premiumMp3320Url =
         await uploadToR2(
           result.premiumMp3320,
-          `${r2BaseName}_premium_mp3320.mp3`,
+          `${r2BaseName}_premium_aac256.m4a`,
           "songs/premium",
-          "audio/mpeg"
+          "audio/mp4"
         );
 
       /*
@@ -1015,7 +1015,7 @@ app.post(
       | AAC 128 kbps
       |
       | Premium:
-      | MP3 320 kbps
+      | AAC 256 kbps
       |
       | Lossless and Hi-Res remain separate verified fields.
       |
@@ -1076,6 +1076,9 @@ app.post(
 
           standard_aac128_audio_url:
             standardAac128Url,
+
+          premium_aac256_audio_url:
+            premiumMp3320Url,
 
           premium_mp3320_audio_url:
             premiumMp3320Url,
@@ -1214,6 +1217,36 @@ app.post(
 
           verified_master:
             result.verifiedMaster,
+
+          /*
+           * v2.2 Verified Master + loudness
+           */
+          master_verification:
+            result.masterVerification,
+
+          master_verification_label:
+            result.masterVerificationLabel,
+
+          master_verification_detail:
+            result.masterVerificationDetail,
+
+          effective_bit_depth:
+            result.effectiveBitDepth,
+
+          integrated_lufs:
+            result.integratedLufs,
+
+          true_peak_db:
+            result.truePeakDb,
+
+          loudness_range:
+            result.loudnessRange,
+
+          replay_gain_db:
+            result.replayGainDb,
+
+          target_lufs:
+            result.targetLufs,
 
           verified_lossless:
             result.verifiedLossless,
@@ -1867,7 +1900,7 @@ const server = app.listen(
     );
 
     console.log(
-      "🎵 Premium: MP3 320 kbps"
+      "🎵 Premium: AAC 256 kbps"
     );
 
     console.log(
