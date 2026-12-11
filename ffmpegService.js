@@ -43,7 +43,48 @@ ffmpeg.setFfprobePath(ffprobeStatic.path);
 |
 */
 
-const PROCESSING_VERSION = "tunevora-audio-v2.0.0";
+const PROCESSING_VERSION = "tunevora-audio-v2.1.0";
+
+/*
+|--------------------------------------------------------------------------
+| Sample rate rules (v2.1)
+|--------------------------------------------------------------------------
+|
+| - AAC / MP3 streaming copies are always 44.1 kHz or 48 kHz.
+|   (Lossy codecs gain nothing above 48 kHz and waste bitrate there.)
+| - Lossless FLAC is capped at 48 kHz, like Apple Music "Lossless".
+|   88.2 / 176.4 kHz masters go to 44.1 kHz, 96 / 192 kHz go to 48 kHz.
+| - Hi-Res FLAC keeps the original master rate (up to 192 kHz).
+| - Downsampling uses the high-quality SoX resampler.
+|
+*/
+
+const SOXR_FILTER =
+  "aresample=resampler=soxr:precision=28";
+
+function streamingSampleRate(masterSampleRate) {
+  const rate = parseInt(masterSampleRate, 10) || 0;
+
+  if (rate > 0 && rate % 44100 === 0) {
+    return 44100;
+  }
+
+  if (rate > 0 && rate < 44100) {
+    return rate;
+  }
+
+  return 48000;
+}
+
+function losslessSampleRate(masterSampleRate) {
+  const rate = parseInt(masterSampleRate, 10) || 0;
+
+  if (rate > 0 && rate <= 48000) {
+    return rate;
+  }
+
+  return streamingSampleRate(rate);
+}
 
 /*
 |--------------------------------------------------------------------------
@@ -439,7 +480,7 @@ function convertAudio(input, output, bitrate) {
 |--------------------------------------------------------------------------
 */
 
-function convertAac64(input, output) {
+function convertAac64(input, output, masterSampleRate = 0) {
   return runConversion({
     input,
     output,
@@ -449,7 +490,9 @@ function convertAac64(input, output) {
     outputOptions: [
       "-movflags +faststart",
       "-map_metadata -1",
+      `-af ${SOXR_FILTER}`,
     ],
+    sampleRate: streamingSampleRate(masterSampleRate),
     label: "FREE AAC 64",
   });
 }
@@ -460,7 +503,7 @@ function convertAac64(input, output) {
 |--------------------------------------------------------------------------
 */
 
-function convertAac128(input, output) {
+function convertAac128(input, output, masterSampleRate = 0) {
   return runConversion({
     input,
     output,
@@ -470,7 +513,9 @@ function convertAac128(input, output) {
     outputOptions: [
       "-movflags +faststart",
       "-map_metadata -1",
+      `-af ${SOXR_FILTER}`,
     ],
+    sampleRate: streamingSampleRate(masterSampleRate),
     label: "STANDARD AAC 128",
   });
 }
@@ -481,7 +526,7 @@ function convertAac128(input, output) {
 |--------------------------------------------------------------------------
 */
 
-function convertMp3320(input, output) {
+function convertMp3320(input, output, masterSampleRate = 0) {
   return runConversion({
     input,
     output,
@@ -492,7 +537,9 @@ function convertMp3320(input, output) {
       "-compression_level 0",
       "-map_metadata -1",
       "-id3v2_version 3",
+      `-af ${SOXR_FILTER}`,
     ],
+    sampleRate: streamingSampleRate(masterSampleRate),
     label: "PREMIUM MP3 320",
   });
 }
@@ -516,6 +563,7 @@ function convertLossless(
   const outputOptions = [
     "-compression_level 8",
     "-map_metadata -1",
+    `-af ${SOXR_FILTER}`,
   ];
 
   if (bitDepth > 16) {
@@ -529,7 +577,7 @@ function convertLossless(
     output,
     codec: "flac",
     format: "flac",
-    sampleRate,
+    sampleRate: losslessSampleRate(sampleRate),
     outputOptions,
     label: "GENUINE LOSSLESS FLAC",
   });
@@ -1052,17 +1100,20 @@ async function createAllVersions(inputFile) {
     await Promise.all([
       convertAac64(
         inputFile,
-        freeAac64
+        freeAac64,
+        metadata.masterSampleRate
       ),
 
       convertAac128(
         inputFile,
-        standardAac128
+        standardAac128,
+        metadata.masterSampleRate
       ),
 
       convertMp3320(
         inputFile,
-        premiumMp3320
+        premiumMp3320,
+        metadata.masterSampleRate
       ),
     ]);
 
@@ -1374,7 +1425,9 @@ async function createAllVersions(inputFile) {
 
           sampleRate:
             lossless
-              ? metadata.masterSampleRate
+              ? losslessSampleRate(
+                  metadata.masterSampleRate
+                )
               : null,
 
           file: lossless,

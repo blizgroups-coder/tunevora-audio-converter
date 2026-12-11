@@ -1111,15 +1111,20 @@ app.post(
               ? hiresUrl
               : null,
 
+          /*
+           * 88.2 kHz and 96 kHz masters -> hires96.
+           * 176.4 kHz and 192 kHz masters -> hires192.
+           */
           hires96_audio_url:
-            result.masterSampleRate ===
-              96000
+            hiresUrl &&
+            result.masterSampleRate > 48000 &&
+            result.masterSampleRate <= 96000
               ? hiresUrl
               : null,
 
           hires192_audio_url:
-            result.masterSampleRate ===
-              192000
+            hiresUrl &&
+            result.masterSampleRate > 96000
               ? hiresUrl
               : null,
 
