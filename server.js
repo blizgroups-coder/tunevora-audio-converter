@@ -15,6 +15,7 @@ const {
 } = require("./adVideoService");
 
 const express = require("express");
+const { requireLogin } = require("./authGuard");
 const multer = require("multer");
 const sharp = require("sharp");
 
@@ -669,6 +670,7 @@ app.get("/health", (req, res) => {
 
 app.get(
   "/convert-test",
+  requireLogin,
   async (req, res) => {
     const inputPath =
       path.join(
@@ -738,6 +740,7 @@ app.get(
 
 app.post(
   "/upload",
+  requireLogin,
   upload.single("audio"),
   async (req, res) => {
     try {
@@ -793,6 +796,7 @@ app.post(
 
 app.post(
   "/convert",
+  requireLogin,
   upload.single("audio"),
   async (req, res) => {
     let result = null;
@@ -1399,6 +1403,7 @@ app.post(
 
 app.post(
   "/upload-ad-video",
+  requireLogin,
   adVideoUpload.single("video"),
   async (req, res) => {
     let processedVideo = null;
@@ -1543,6 +1548,7 @@ app.post(
 
 app.post(
   "/upload-cover",
+  requireLogin,
   coverUpload.single("cover"),
   async (req, res) => {
     let outputPath = null;
