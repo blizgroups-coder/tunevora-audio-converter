@@ -16,6 +16,11 @@ const {
 
 const express = require("express");
 const { requireLogin } = require("./authGuard");
+const {
+  buildDjFilesForSong,
+  claimDownloadLink,
+  callerCanManage,
+} = require("./djFiles");
 const multer = require("multer");
 const sharp = require("sharp");
 
@@ -1808,6 +1813,93 @@ app.post(
     }
   }
 );
+
+/*
+|--------------------------------------------------------------------------
+| DJ files: make WAV, AIFF and MP3 320 for DJs (private bucket)
+|--------------------------------------------------------------------------
+|
+| POST /dj-files/:songId   (Authorization: Bearer <Supabase login token>)
+| Allowed for admins, the song's artist and their team (edit_songs).
+| Always needs a valid login, whatever AUTH_MODE says (new route, no
+| old app versions use it).
+*/
+
+const djJobs = new Set();
+
+app.post(
+  "/dj-files/:songId",
+  async (req, res) => {
+    const songId = String(req.params.songId || "");
+
+    if (!/^[0-9a-f-]{36}$/i.test(songId)) {
+      return res.status(400).json({ success: false, error: "Invalid song id" });
+    }
+
+    const header = req.headers.authorization || "";
+    const token = (header.match(/^Bearer\s+(.+)$/i) || [])[1];
+
+    if (!token) {
+      return res.status(401).json({ success: false, error: "Please sign in." });
+    }
+
+    try {
+      if (!(await callerCanManage(token.trim(), songId))) {
+        return res.status(403).json({ success: false, error: "You can't manage this song." });
+      }
+    } catch (error) {
+      return res.status(401).json({ success: false, error: "Please sign in again." });
+    }
+
+    if (djJobs.has(songId)) {
+      return res.status(409).json({ success: false, error: "DJ files for this song are already being made." });
+    }
+
+    djJobs.add(songId);
+
+    try {
+      const result = await buildDjFilesForSong(songId, token.trim());
+      console.log("🎛️ DJ FILES READY", result);
+      return res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      console.error("❌ DJ FILES ERROR:", error.message);
+      return res.status(error.status || 500).json({
+        success: false,
+        error: error.status ? error.message : "Could not make the DJ files",
+      });
+    } finally {
+      djJobs.delete(songId);
+    }
+  }
+);
+
+/*
+| POST /dj/download   (Authorization: Bearer <buyer's login token>)
+| Body: { purchase_id, format: "wav" | "aiff" | "mp3" }
+| Gives a 5-minute private link to one file of a paid DJ purchase.
+*/
+app.post("/dj/download", express.json(), async (req, res) => {
+  const header = req.headers.authorization || "";
+  const token = (header.match(/^Bearer\s+(.+)$/i) || [])[1];
+  if (!token) return res.status(401).json({ success: false, error: "Please sign in." });
+
+  const purchaseId = String(req.body?.purchase_id || "").trim();
+  const format = String(req.body?.format || "").trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/i.test(purchaseId) || !["wav", "aiff", "mp3"].includes(format)) {
+    return res.status(400).json({ success: false, error: "Invalid purchase or format" });
+  }
+
+  try {
+    const link = await claimDownloadLink(token.trim(), purchaseId, format);
+    return res.json({ success: true, ...link });
+  } catch (error) {
+    if (!error.status) console.error("❌ DJ DOWNLOAD ERROR:", error.message);
+    return res.status(error.status || 500).json({
+      success: false,
+      error: error.status ? error.message : "Could not get the download",
+    });
+  }
+});
 
 /*
 |--------------------------------------------------------------------------
