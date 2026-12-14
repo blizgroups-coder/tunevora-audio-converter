@@ -6,6 +6,7 @@ const ffmpeg = require("fluent-ffmpeg");
 const ffmpegPath = require("ffmpeg-static");
 const ffprobeStatic = require("ffprobe-static");
 const { analyzeMaster } = require("./masterAnalysis");
+const { analyzeDj } = require("./djAnalysis");
 
 ffmpeg.setFfmpegPath(ffmpegPath);
 ffmpeg.setFfprobePath(ffprobeStatic.path);
@@ -44,7 +45,7 @@ ffmpeg.setFfprobePath(ffprobeStatic.path);
 |
 */
 
-const PROCESSING_VERSION = "tunevora-audio-v2.3.0";
+const PROCESSING_VERSION = "tunevora-audio-v2.4.0";
 
 /*
 |--------------------------------------------------------------------------
@@ -1221,6 +1222,22 @@ async function createAllVersions(inputFile) {
       );
     }
 
+    /*
+     * DJ: tempo (BPM) and musical key. Never blocks the upload; the
+     * fields simply stay empty if this fails.
+     */
+    let djAnalysis = null;
+
+    try {
+      djAnalysis = await analyzeDj(inputFile, metadata);
+      console.log("🎚️ DJ ANALYSIS", djAnalysis);
+    } catch (djError) {
+      console.error(
+        "⚠️ DJ analysis failed:",
+        djError.message
+      );
+    }
+
     // 16-bit audio inside a 24/32-bit file is treated as 16-bit.
     const checkedMetadata =
       analysis && analysis.paddedBits
@@ -1561,6 +1578,17 @@ async function createAllVersions(inputFile) {
         analysis ? analysis.targetLufs : null,
 
       masterAnalysis: analysis,
+
+      bpm:
+        djAnalysis ? djAnalysis.bpm : null,
+
+      musicalKey:
+        djAnalysis ? djAnalysis.musicalKey : null,
+
+      camelotKey:
+        djAnalysis ? djAnalysis.camelotKey : null,
+
+      djAnalysis,
 
       verifiedLossless:
         sourceIsLossless &&

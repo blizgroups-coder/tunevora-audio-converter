@@ -1245,6 +1245,21 @@ app.post(
           replay_gain_db:
             result.replayGainDb,
 
+          /*
+           * DJ: tempo and key (best guess, artist can correct in Studio)
+           */
+          bpm:
+            result.bpm,
+
+          musical_key:
+            result.musicalKey,
+
+          camelot_key:
+            result.camelotKey,
+
+          dj_analysis:
+            result.djAnalysis,
+
           target_lufs:
             result.targetLufs,
 
