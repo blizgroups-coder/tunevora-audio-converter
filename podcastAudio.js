@@ -15,6 +15,10 @@
 |
 | Returns { audio_url, mime_type, file_size, duration_sec }. Studio then
 | saves the podcast_episodes row itself (RLS: show owner only).
+|
+| POST /audiobook/chapter-audio  multipart: audio=<file>, book_id=<uuid>
+| Same sound treatment for audiobook chapters, saved in audiobooks/<book_id>/.
+| The caller must have uploaded the book, and the book must not be live.
 */
 
 const path = require("path");
@@ -73,6 +77,16 @@ async function showOwner(token, showId) {
   return response.data[0] ? response.data[0].owner_id : null;
 }
 
+/** Audiobook chapters can only change while the book is not live (same rule as the database). */
+async function bookOwnerIfEditable(token, bookId) {
+  const response = await axios.get(`${SUPABASE_URL}/rest/v1/audiobooks`, {
+    params: { id: `eq.${bookId}`, select: "uploader_id,approval_status" },
+    headers: asCaller(token), timeout: 8000, validateStatus: () => true,
+  });
+  if (response.status !== 200 || !Array.isArray(response.data) || !response.data[0]) return { owner: null };
+  return { owner: response.data[0].uploader_id, live: response.data[0].approval_status === "approved" };
+}
+
 function probe(file) {
   return new Promise((resolve, reject) => {
     ffmpeg.ffprobe(file, (error, data) => {
@@ -122,61 +136,80 @@ async function needLogin(req, res, next) {
   }
 }
 
-/** Express handler. Exported on its own so it can be tested. */
-async function handleEpisodeAudio(req, res) {
-  const file = req.file;
-  let output = null;
-  try {
-    if (!file) throw httpError(400, "Choose an audio or video file.");
-    const ext = path.extname(file.originalname || "").toLowerCase();
-    if (!EPISODE_EXTENSIONS.has(ext)) {
-      throw httpError(415, "Use MP3, M4A, WAV, FLAC, OGG, or a video (MP4, MOV, WebM).");
-    }
-    const showId = String((req.body && req.body.show_id) || "").trim();
-    if (!/^[0-9a-f-]{36}$/i.test(showId)) throw httpError(400, "Invalid show.");
-
-    const owner = await showOwner(req.podcastCaller.token, showId);
-    if (!owner || owner !== req.podcastCaller.id) throw httpError(403, "You can't add episodes to this show.");
-
-    const source = await probe(file.path);
-    if (source.duration > MAX_EPISODE_SECONDS) throw httpError(422, "Episodes can be up to 6 hours long.");
-
-    if (runningJobs >= MAX_JOBS) throw httpError(429, "Studio is busy converting other episodes. Try again in a minute.");
-    runningJobs += 1;
+/**
+ * One handler for podcast episodes and audiobook chapters.
+ * kind "episode": form field show_id, caller must own the show, saved in podcasts/<show_id>/.
+ * kind "chapter": form field book_id, caller must own the book and it must not be live,
+ *                 saved in audiobooks/<book_id>/.
+ */
+function makeHandler(kind) {
+  const idField = kind === "chapter" ? "book_id" : "show_id";
+  return async function handleSpokenAudio(req, res) {
+    const file = req.file;
+    let output = null;
     try {
-      output = `${file.path}_episode.m4a`;
-      await toEpisodeAac(file.path, output);
+      if (!file) throw httpError(400, "Choose an audio or video file.");
+      const ext = path.extname(file.originalname || "").toLowerCase();
+      if (!EPISODE_EXTENSIONS.has(ext)) {
+        throw httpError(415, "Use MP3, M4A, WAV, FLAC, OGG, or a video (MP4, MOV, WebM).");
+      }
+      const targetId = String((req.body && req.body[idField]) || "").trim();
+      if (!/^[0-9a-f-]{36}$/i.test(targetId)) throw httpError(400, kind === "chapter" ? "Invalid book." : "Invalid show.");
+
+      if (kind === "chapter") {
+        const book = await bookOwnerIfEditable(req.podcastCaller.token, targetId);
+        if (!book.owner || book.owner !== req.podcastCaller.id) throw httpError(403, "You can't add chapters to this book.");
+        if (book.live) throw httpError(409, "This book is live. Edit the book first to send it back to review, then change chapters.");
+      } else {
+        const owner = await showOwner(req.podcastCaller.token, targetId);
+        if (!owner || owner !== req.podcastCaller.id) throw httpError(403, "You can't add episodes to this show.");
+      }
+
+      const source = await probe(file.path);
+      if (source.duration > MAX_EPISODE_SECONDS) throw httpError(422, "Each file can be up to 6 hours long.");
+
+      if (runningJobs >= MAX_JOBS) throw httpError(429, "Studio is busy converting other files. Try again in a minute.");
+      runningJobs += 1;
+      try {
+        output = `${file.path}_spoken.m4a`;
+        await toEpisodeAac(file.path, output);
+      } finally {
+        runningJobs -= 1;
+      }
+
+      const result = await probe(output);
+      const size = fs.statSync(output).size;
+      const name = `${Date.now()}_${crypto.randomBytes(6).toString("hex")}.m4a`;
+      const folder = kind === "chapter" ? `audiobooks/${targetId}` : `podcasts/${targetId}`;
+      const audioUrl = await uploadToR2(output, name, folder, "audio/mp4");
+
+      console.log(kind === "chapter" ? "📚 CHAPTER AUDIO READY" : "🎙️ EPISODE AUDIO READY", { targetId, size, duration: result.duration });
+      return res.status(200).json({
+        success: true,
+        audio_url: audioUrl,
+        mime_type: "audio/mp4",
+        file_size: size,
+        duration_sec: Math.max(1, Math.round(result.duration)),
+      });
+    } catch (error) {
+      if (!error.status) console.error(`❌ ${kind.toUpperCase()} AUDIO ERROR:`, error.message);
+      return res.status(error.status || 500).json({
+        success: false,
+        error: error.status ? error.message : "Could not save the audio",
+      });
     } finally {
-      runningJobs -= 1;
+      if (file) removeFile(file.path);
+      removeFile(output);
     }
-
-    const result = await probe(output);
-    const size = fs.statSync(output).size;
-    const name = `${Date.now()}_${crypto.randomBytes(6).toString("hex")}.m4a`;
-    const audioUrl = await uploadToR2(output, name, `podcasts/${showId}`, "audio/mp4");
-
-    console.log("🎙️ EPISODE AUDIO READY", { showId, size, duration: result.duration });
-    return res.status(200).json({
-      success: true,
-      audio_url: audioUrl,
-      mime_type: "audio/mp4",
-      file_size: size,
-      duration_sec: Math.max(1, Math.round(result.duration)),
-    });
-  } catch (error) {
-    if (!error.status) console.error("❌ EPISODE AUDIO ERROR:", error.message);
-    return res.status(error.status || 500).json({
-      success: false,
-      error: error.status ? error.message : "Could not save the episode audio",
-    });
-  } finally {
-    if (file) removeFile(file.path);
-    removeFile(output);
-  }
+  };
 }
+
+const handleEpisodeAudio = makeHandler("episode");
+const handleChapterAudio = makeHandler("chapter");
 
 function registerPodcastRoutes(app, upload) {
   app.post("/podcast/episode-audio", needLogin, upload.single("audio"), handleEpisodeAudio);
+  app.post("/audiobook/chapter-audio", needLogin, upload.single("audio"), handleChapterAudio);
 }
 
-module.exports = { registerPodcastRoutes, handleEpisodeAudio, toEpisodeAac, probe, EPISODE_EXTENSIONS };
+module.exports = { registerPodcastRoutes, handleEpisodeAudio, handleChapterAudio, toEpisodeAac, probe, EPISODE_EXTENSIONS };
