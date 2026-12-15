@@ -16,6 +16,7 @@ const {
 
 const express = require("express");
 const { requireLogin } = require("./authGuard");
+const { registerPodcastRoutes } = require("./podcastAudio");
 const {
   buildDjFilesForSong,
   claimDownloadLink,
@@ -1900,6 +1901,9 @@ app.post("/dj/download", express.json(), async (req, res) => {
     });
   }
 });
+
+// Podcast episode audio (spoken word, any audio or video in, AAC M4A out).
+registerPodcastRoutes(app, upload);
 
 /*
 |--------------------------------------------------------------------------
