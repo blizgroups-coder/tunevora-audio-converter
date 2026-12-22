@@ -17,6 +17,7 @@ const {
 const express = require("express");
 const { requireLogin } = require("./authGuard");
 const { registerPodcastRoutes } = require("./podcastAudio");
+const { registerMotionCoverRoutes } = require("./motionCover");
 const {
   buildDjFilesForSong,
   claimDownloadLink,
@@ -1904,6 +1905,9 @@ app.post("/dj/download", express.json(), async (req, res) => {
 
 // Podcast episode audio (spoken word, any audio or video in, AAC M4A out).
 registerPodcastRoutes(app, upload);
+
+// Moving cover: short silent loop behind a song in the player (MP4/MOV in, 720x1280 H.264 out).
+registerMotionCoverRoutes(app, uploadsDirectory);
 
 /*
 |--------------------------------------------------------------------------
