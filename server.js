@@ -79,6 +79,7 @@ const productionOrigins = new Set([
   "https://www.tunevora.com",
   "https://studio.tunevora.com",
   "https://admin.tunevora.com",
+  "https://dj.tunevora.com",
 ]);
 
 const additionalOrigins = String(
