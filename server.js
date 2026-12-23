@@ -470,146 +470,16 @@ function createPublicError(
 |--------------------------------------------------------------------------
 */
 
-const watermarkSvg = `
-<svg
-  width="470"
-  height="120"
-  viewBox="0 0 470 120"
-  xmlns="http://www.w3.org/2000/svg"
->
-  <defs>
-    <linearGradient
-      id="tunevoraGradient"
-      x1="0"
-      y1="1"
-      x2="1"
-      y2="0"
-    >
-      <stop
-        offset="0%"
-        stop-color="#4B00FF"
-      />
+// Ready-made picture (760 x 236 px), because the server has no fonts to draw text.
+// It sits bottom right on the 3000 px cover, 110 px from the edges.
+// Studio's src/lib/logoMark.ts uses the same picture and sizes for other images.
+const logoMarkPath = path.join(
+  __dirname,
+  "logo-mark.png"
+);
 
-      <stop
-        offset="45%"
-        stop-color="#A600FF"
-      />
-
-      <stop
-        offset="100%"
-        stop-color="#FF007A"
-      />
-    </linearGradient>
-
-    <filter
-      id="softGlow"
-      x="-30%"
-      y="-30%"
-      width="160%"
-      height="160%"
-    >
-      <feGaussianBlur
-        stdDeviation="2.5"
-        result="blur"
-      />
-
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode
-          in="SourceGraphic"
-        />
-      </feMerge>
-    </filter>
-  </defs>
-
-  <rect
-    x="0"
-    y="0"
-    width="470"
-    height="120"
-    rx="32"
-    fill="#050510"
-    fill-opacity="0.62"
-    stroke="#FFFFFF"
-    stroke-opacity="0.16"
-    stroke-width="1.5"
-  />
-
-  <g
-    transform="translate(22 13)"
-    filter="url(#softGlow)"
-  >
-    <path
-      d="
-        M22 10
-        C22 3 29 0 35 4
-        L92 43
-        C99 48 99 58 92 63
-        L35 101
-        C29 105 22 102 22 94
-        Z
-      "
-      fill="url(#tunevoraGradient)"
-    />
-
-    <path
-      d="
-        M52 31
-        C52 27 56 25 60 28
-        L82 43
-        C86 46 86 52 82 55
-        L60 70
-        C56 73 52 71 52 66
-        Z
-      "
-      fill="#060611"
-    />
-
-    <path
-      d="M63 40 L77 49 L63 58 Z"
-      fill="url(#tunevoraGradient)"
-    />
-
-    <path
-      d="
-        M8 15
-        C8 7 14 2 22 4
-        L34 9
-        C27 14 23 22 23 31
-        L23 91
-        C23 99 18 105 10 106
-        C5 106 2 102 2 97
-        L2 24
-        C2 20 4 17 8 15
-        Z
-      "
-      fill="url(#tunevoraGradient)"
-    />
-  </g>
-
-  <line
-    x1="132"
-    y1="24"
-    x2="132"
-    y2="96"
-    stroke="#FFFFFF"
-    stroke-opacity="0.18"
-    stroke-width="2"
-  />
-
-  <text
-    x="155"
-    y="72"
-    font-family="DejaVu Sans, Arial, sans-serif"
-    font-size="48"
-    font-weight="700"
-    letter-spacing="-1"
-    fill="url(#tunevoraGradient)"
-  >
-    Tunevora
-  </text>
-</svg>
-`;
+const logoMarkLeft = 3000 - 760 - 110;
+const logoMarkTop = 3000 - 236 - 110;
 
 /*
 |--------------------------------------------------------------------------
@@ -1709,12 +1579,9 @@ app.post(
         })
         .composite([
           {
-            input:
-              Buffer.from(
-                watermarkSvg
-              ),
-
-            gravity: "southeast",
+            input: logoMarkPath,
+            left: logoMarkLeft,
+            top: logoMarkTop,
           },
         ])
         .jpeg({
