@@ -21,6 +21,7 @@ const { registerMotionCoverRoutes } = require("./motionCover");
 const {
   buildDjFilesForSong,
   claimDownloadLink,
+  loadSongLink,
   callerCanManage,
 } = require("./djFiles");
 const multer = require("multer");
@@ -1768,6 +1769,35 @@ app.post("/dj/download", express.json(), async (req, res) => {
     return res.status(error.status || 500).json({
       success: false,
       error: error.status ? error.message : "Could not get the download",
+    });
+  }
+});
+
+/*
+| POST /dj/load   (Authorization: Bearer <DJ's login token>)
+| Body: { song_id }
+| Gives a 2-minute private link to play one song on the DJ page.
+| The DJ plan is checked each time, so a cancelled plan gets no more songs.
+*/
+app.post("/dj/load", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const header = req.headers.authorization || "";
+  const token = (header.match(/^Bearer\s+(.+)$/i) || [])[1];
+  if (!token) return res.status(401).json({ success: false, error: "Please sign in." });
+
+  const songId = String(req.body?.song_id || "").trim();
+  if (!/^[0-9a-f-]{36}$/i.test(songId)) {
+    return res.status(400).json({ success: false, error: "Invalid song id" });
+  }
+
+  try {
+    const link = await loadSongLink(token.trim(), songId);
+    return res.json({ success: true, ...link });
+  } catch (error) {
+    if (!error.status) console.error("❌ DJ LOAD ERROR:", error.message);
+    return res.status(error.status || 500).json({
+      success: false,
+      error: error.status ? error.message : "Could not load the song",
     });
   }
 });

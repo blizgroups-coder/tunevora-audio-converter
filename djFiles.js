@@ -395,8 +395,39 @@ async function claimDownloadLink(token, purchaseId, format) {
   return { url, file_name: fileName, expires_in: DOWNLOAD_LINK_SECONDS };
 }
 
+/**
+ * Play link for the DJ page. The database (dj_load_song, run with the DJ's
+ * own login) checks every time: DJ is open, the DJ plan is active and the
+ * artist allows DJs. The link works for 2 minutes, enough to load the song.
+ */
+const PLAY_LINK_SECONDS = 120;
+
+async function loadSongLink(token, songId) {
+  const response = await axios.post(
+    `${SUPABASE_URL}/rest/v1/rpc/dj_load_song`,
+    { p_song_id: songId },
+    { headers: asCaller(token), timeout: 8000, validateStatus: () => true }
+  );
+  if (response.status !== 200 || !response.data || !response.data.key) {
+    const code = response.data && response.data.code;
+    const status = response.status === 401 ? 401 : CLAIM_ERRORS[code];
+    if (!status) throw new Error(`dj_load_song failed (${response.status})`);
+    const message = status === 401 ? "Please sign in again." : response.data.message;
+    throw Object.assign(new Error(message), { status });
+  }
+  const { key, ...song } = response.data;
+  const { s3, bucket } = privateBucket();
+  const url = await getSignedUrl(
+    s3,
+    new GetObjectCommand({ Bucket: bucket, Key: key, ResponseCacheControl: "no-store" }),
+    { expiresIn: PLAY_LINK_SECONDS }
+  );
+  return { url, expires_in: PLAY_LINK_SECONDS, song };
+}
+
 module.exports = {
   DJ_FILES_VERSION,
+  loadSongLink,
   buildDjFilesForSong,
   claimDownloadLink,
   callerCanManage,
