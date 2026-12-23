@@ -76,6 +76,8 @@ app.disable("x-powered-by");
 const productionOrigins = new Set([
   "https://tunevora.com",
   "https://www.tunevora.com",
+  "https://studio.tunevora.com",
+  "https://admin.tunevora.com",
 ]);
 
 const additionalOrigins = String(
